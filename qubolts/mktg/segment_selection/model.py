@@ -20,9 +20,15 @@ estimate is conservative when many segments overlap the same users).
 
 from __future__ import annotations
 
+import math
+import numbers
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any
+
+#: prefix of slack variables added to the QUBO; segment ids may not use it
+RESERVED_ID_PREFIX = "slack_"
 
 
 @dataclass(frozen=True)
@@ -31,6 +37,23 @@ class Segment:
     size: int  # reachable users
     value_per_user: float  # expected value of reaching one user (e.g. conv. rate * AOV)
     cost: float  # data fee + expected media cost to activate the segment
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.id, str) or not self.id:
+            raise ValueError(f"segment id must be a non-empty string, got {self.id!r}")
+        if self.id.startswith(RESERVED_ID_PREFIX):
+            raise ValueError(
+                f"segment id {self.id!r} uses the reserved prefix {RESERVED_ID_PREFIX!r} "
+                "(it would be mistaken for a QUBO slack variable)"
+            )
+        # frozen dataclass: normalize types through object.__setattr__
+        object.__setattr__(self, "size", _int(self.size, f"segment {self.id!r} size", lo=0))
+        object.__setattr__(
+            self,
+            "value_per_user",
+            _real(self.value_per_user, f"segment {self.id!r} value_per_user"),
+        )
+        object.__setattr__(self, "cost", _real(self.cost, f"segment {self.id!r} cost", lo=0.0))
 
     @property
     def value(self) -> float:
@@ -48,7 +71,23 @@ class SegmentSelectionProblem:
         ids = [s.id for s in self.segments]
         if len(ids) != len(set(ids)):
             raise ValueError("segment ids must be unique")
-        self.overlap = {_key(a, b): int(v) for (a, b), v in self.overlap.items() if v and a != b}
+        known = set(ids)
+        self.budget = _real(self.budget, "budget", lo=0.0, strict=True)
+        if self.max_segments is not None:
+            self.max_segments = _int(self.max_segments, "max_segments", lo=0)
+        overlap: dict[tuple[str, str], int] = {}
+        for (a, b), v in self.overlap.items():
+            if a == b:
+                continue
+            missing = {a, b} - known
+            if missing:
+                raise ValueError(
+                    f"overlap ({a!r}, {b!r}) names unknown segment(s) {sorted(missing)}"
+                )
+            users = _int(v, f"overlap ({a!r}, {b!r})", lo=0)
+            if users:
+                overlap[_key(a, b)] = users
+        self.overlap = overlap
         self._by_id = {s.id: s for s in self.segments}
 
     def segment(self, sid: str) -> Segment:
@@ -75,9 +114,9 @@ class SegmentSelectionProblem:
     def from_dict(cls, d: Mapping[str, Any]) -> SegmentSelectionProblem:
         return cls(
             segments=[Segment(**s) for s in d["segments"]],
-            budget=float(d["budget"]),
+            budget=d["budget"],
             max_segments=d.get("max_segments"),
-            overlap={(o["a"], o["b"]): int(o["users"]) for o in d.get("overlap", [])},
+            overlap={(o["a"], o["b"]): o["users"] for o in d.get("overlap", [])},
         )
 
 
@@ -115,6 +154,36 @@ def problem_from_memberships(
         for s in ids
     ]
     return SegmentSelectionProblem(segments, budget, overlap, max_segments)
+
+
+def _is_number(v: Any) -> bool:
+    # Decimal is what Spark returns for DECIMAL columns; it is not a numbers.Real
+    return not isinstance(v, bool) and isinstance(v, (numbers.Real, Decimal))
+
+
+def _int(v: Any, what: str, *, lo: int | None = None) -> int:
+    """Accept integers (and integral floats such as 10.0); reject bools, strings, NaN."""
+    if not _is_number(v):
+        raise TypeError(f"{what} must be an integer, got {type(v).__name__} {v!r}")
+    if not isinstance(v, numbers.Integral):
+        if not math.isfinite(float(v)) or v != int(v):
+            raise ValueError(f"{what} must be an integer, got {v!r}")
+    out = int(v)
+    if lo is not None and out < lo:
+        raise ValueError(f"{what} must be >= {lo}, got {out}")
+    return out
+
+
+def _real(v: Any, what: str, *, lo: float | None = None, strict: bool = False) -> float:
+    """Accept finite real numbers; reject bools, strings, NaN and infinities."""
+    if not _is_number(v):
+        raise TypeError(f"{what} must be a number, got {type(v).__name__} {v!r}")
+    out = float(v)
+    if not math.isfinite(out):
+        raise ValueError(f"{what} must be finite, got {out}")
+    if lo is not None and (out <= lo if strict else out < lo):
+        raise ValueError(f"{what} must be {'>' if strict else '>='} {lo}, got {out}")
+    return out
 
 
 def _key(a: str, b: str) -> tuple[str, str]:

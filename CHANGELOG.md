@@ -12,3 +12,21 @@
 * Planned qubolts with documented formulations: allocation, coverage,
   assignment, identity, scheduling, uncertainty.
 * `qubolts-bench` benchmark harness.
+
+### Fixes
+
+* `solve(..., fallback=False)` now raises `NoFeasibleSolution` when no backend
+  sample is feasible, instead of returning the baseline under the backend's
+  name. `qubolts-bench` records such runs as failures (new `feasible` column)
+  rather than crediting the backend with the baseline's objective.
+* `SegmentSelectionProblem` and `Segment` validate inputs: finite, positive
+  budget; non-negative integer sizes, overlaps and `max_segments`; finite
+  non-negative costs; overlaps must name known segments. Strings, booleans,
+  NaN and infinities are rejected (a string `size` used to become a repeated
+  string). `Decimal` values from Spark are accepted.
+* Segment ids may not start with the reserved `slack_` prefix, which made them
+  indistinguishable from QUBO slack variables and silently dropped them.
+* `solve` rejects `tags` that shadow run-log fields (`backend`, `objective`,
+  `ts`, ...) before solving, instead of crashing after the solve.
+* `qubolts-bench` summaries no longer divide by zero when a reference
+  objective is 0; undefined lifts show as `n/a`.

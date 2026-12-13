@@ -13,8 +13,16 @@ search, or a cloud quantum/hybrid solver.
 """
 
 from qubolts import backends  # noqa: F401  (registers built-in backends)
-from qubolts.core import Resolver, RoutingPolicy, RunLog, Solution, solve
+from qubolts.core import NoFeasibleSolution, Resolver, RoutingPolicy, RunLog, Solution, solve
 
 __version__ = "0.1.0"
 
-__all__ = ["Resolver", "RoutingPolicy", "RunLog", "Solution", "solve", "__version__"]
+__all__ = [
+    "NoFeasibleSolution",
+    "Resolver",
+    "RoutingPolicy",
+    "RunLog",
+    "Solution",
+    "solve",
+    "__version__",
+]

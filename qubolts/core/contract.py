@@ -22,6 +22,14 @@ P = TypeVar("P")  # the resolver's problem type
 A = TypeVar("A")  # the resolver's decision type (e.g. a set of selected segment ids)
 
 
+class NoFeasibleSolution(RuntimeError):
+    """Raised by ``solve(..., fallback=False)`` when no backend sample is feasible.
+
+    Without fallback there is no honest answer to return: substituting the
+    baseline would credit the backend with a result it did not produce.
+    """
+
+
 @dataclass
 class Solution(Generic[A]):
     """The answer returned by :func:`qubolts.solve`.

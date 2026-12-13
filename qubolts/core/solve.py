@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
+import dataclasses
 import time
 from typing import Any, TypeVar
 
 from qubolts import backends
-from qubolts.core.contract import Resolver, Solution
+from qubolts.core.contract import NoFeasibleSolution, Resolver, Solution
 from qubolts.core.router import RoutingPolicy, choose_backend
 from qubolts.core.runlog import RunLog
 
 P = TypeVar("P")
 A = TypeVar("A")
+
+#: keys a run-log row already uses; ``tags`` may not shadow them
+RESERVED_TAG_KEYS = frozenset(
+    {f.name for f in dataclasses.fields(Solution)} | {"lift_vs_baseline", "ts", "host"}
+)
 
 
 def solve(
@@ -32,12 +38,20 @@ def solve(
         backend: a registered backend name, or ``"auto"`` to let the router decide.
         fallback: if True, return the classical baseline whenever it beats (or the
             backend fails to produce) a feasible answer. You never ship a worse plan.
+            If False, backend errors propagate and :class:`NoFeasibleSolution` is
+            raised when no sample is feasible, so results are never misattributed.
         candidates: how many of the lowest-energy samples to decode and repair.
             Annealers return many reads; the best *repaired* one is often not the
             lowest-energy raw one.
         log: optional :class:`RunLog` to record the run for benchmarking.
+        tags: extra fields for the run log. Keys may not shadow the log's own
+            fields (see :data:`RESERVED_TAG_KEYS`).
         sampler_kwargs: passed through to the backend (``num_reads``, ``seed``, ...).
     """
+    clash = sorted(RESERVED_TAG_KEYS.intersection(tags or {}))
+    if clash:  # fail before paying for a (possibly remote) solve
+        raise ValueError(f"tags may not use reserved run-log keys: {clash}")
+
     t0 = time.perf_counter()
     baseline = resolver.baseline(problem)
     baseline_obj = resolver.objective(problem, baseline)
@@ -65,6 +79,11 @@ def solve(
             raise
         error = f"{type(exc).__name__}: {exc}"
     t_backend = time.perf_counter() - t1
+    if best is None and not fallback:
+        raise NoFeasibleSolution(
+            f"backend {chosen.name!r} returned no feasible sample "
+            f"in the top {candidates} candidates"
+        )
 
     use_baseline = best is None or (fallback and baseline_obj > best[0])
     if use_baseline:
