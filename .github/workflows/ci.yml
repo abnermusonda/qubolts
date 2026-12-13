@@ -48,3 +48,4 @@ jobs:
           cache: pip
       - run: pip install -e .
       - run: qubolts-bench segment-selection --sizes 12 30 --seeds 1 --backends exact sa descent --log bench.jsonl
+      - run: qubolts-bench allocation --sizes 3 12 --seeds 1 --levels 4 --backends exact sa descent --channel-caps --log bench.jsonl

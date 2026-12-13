@@ -62,7 +62,7 @@ decision lands in a Delta table.
 | Qubolt | Module | Decision | Status |
 |---|---|---|---|
 | Segment selection | `qubolts.mktg.segment_selection` | Audience segments to activate, overlap-aware, under budget and count caps | **Working** |
-| Allocation | `qubolts.ads.allocation` | Budget split across line items, channels, dayparts | Planned |
+| Allocation | `qubolts.ads.allocation` | Budget split across line items and channels: spend ladders, S-curves, cannibalization, channel caps | **Working** |
 | Coverage | `qubolts.ads.coverage` | Publisher mix maximizing unique reach under frequency caps | Planned |
 | Assignment | `qubolts.ads.assignment` | Creative × audience × placement matching | Planned |
 | Identity | `qubolts.ads.identity` | Hard identity clusters as graph partitioning | Planned |

@@ -9,8 +9,16 @@
   D-Wave Leap hybrid and QPU (optional); Braket placeholder.
 * Segment selection qubolt with overlap-aware objective, greedy baselines,
   repair and local search, synthetic generator, Spark/Fabric job.
-* Planned qubolts with documented formulations: allocation, coverage,
-  assignment, identity, scheduling, uncertainty.
+* Allocation qubolt (`qubolts.ads.allocation`): split a budget across line
+  items using per-item spend ladders, with spend-dependent cannibalization
+  (`share_ij * min(R_i, R_j)`) and optional per-channel caps. "Unfunded" has no
+  variable, so the per-item constraint is an at-most-one pair penalty. Includes
+  a vectorized single- and pair-move local search, a cannibalization-aware
+  greedy baseline, an exact multiple-choice-knapsack DP reference
+  (`dp_reference`), a synthetic generator and `qubolts-bench allocation`.
+* Shared input validation in `qubolts.core.validate`.
+* Planned qubolts with documented formulations: coverage, assignment,
+  identity, scheduling, uncertainty.
 * `qubolts-bench` benchmark harness.
 
 ### Fixes

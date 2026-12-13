@@ -20,15 +20,13 @@ estimate is conservative when many segments overlap the same users).
 
 from __future__ import annotations
 
-import math
-import numbers
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from decimal import Decimal
 from typing import Any
 
-#: prefix of slack variables added to the QUBO; segment ids may not use it
-RESERVED_ID_PREFIX = "slack_"
+from qubolts.core.validate import as_int as _int
+from qubolts.core.validate import as_real as _real
+from qubolts.core.validate import check_id
 
 
 @dataclass(frozen=True)
@@ -39,13 +37,7 @@ class Segment:
     cost: float  # data fee + expected media cost to activate the segment
 
     def __post_init__(self) -> None:
-        if not isinstance(self.id, str) or not self.id:
-            raise ValueError(f"segment id must be a non-empty string, got {self.id!r}")
-        if self.id.startswith(RESERVED_ID_PREFIX):
-            raise ValueError(
-                f"segment id {self.id!r} uses the reserved prefix {RESERVED_ID_PREFIX!r} "
-                "(it would be mistaken for a QUBO slack variable)"
-            )
+        check_id(self.id, "segment id")
         # frozen dataclass: normalize types through object.__setattr__
         object.__setattr__(self, "size", _int(self.size, f"segment {self.id!r} size", lo=0))
         object.__setattr__(
@@ -154,36 +146,6 @@ def problem_from_memberships(
         for s in ids
     ]
     return SegmentSelectionProblem(segments, budget, overlap, max_segments)
-
-
-def _is_number(v: Any) -> bool:
-    # Decimal is what Spark returns for DECIMAL columns; it is not a numbers.Real
-    return not isinstance(v, bool) and isinstance(v, (numbers.Real, Decimal))
-
-
-def _int(v: Any, what: str, *, lo: int | None = None) -> int:
-    """Accept integers (and integral floats such as 10.0); reject bools, strings, NaN."""
-    if not _is_number(v):
-        raise TypeError(f"{what} must be an integer, got {type(v).__name__} {v!r}")
-    if not isinstance(v, numbers.Integral):
-        if not math.isfinite(float(v)) or v != int(v):
-            raise ValueError(f"{what} must be an integer, got {v!r}")
-    out = int(v)
-    if lo is not None and out < lo:
-        raise ValueError(f"{what} must be >= {lo}, got {out}")
-    return out
-
-
-def _real(v: Any, what: str, *, lo: float | None = None, strict: bool = False) -> float:
-    """Accept finite real numbers; reject bools, strings, NaN and infinities."""
-    if not _is_number(v):
-        raise TypeError(f"{what} must be a number, got {type(v).__name__} {v!r}")
-    out = float(v)
-    if not math.isfinite(out):
-        raise ValueError(f"{what} must be finite, got {out}")
-    if lo is not None and (out <= lo if strict else out < lo):
-        raise ValueError(f"{what} must be {'>' if strict else '>='} {lo}, got {out}")
-    return out
 
 
 def _key(a: str, b: str) -> tuple[str, str]:

@@ -1,6 +1,7 @@
 """Benchmark harness: compare backends against classical baselines on the same problems.
 
     qubolts-bench segment-selection --sizes 20 40 80 --seeds 5 --backends sa tabu descent
+    qubolts-bench allocation --sizes 10 30 60 --seeds 3 --cannibalization 1.0
 
 Every run is appended to a JSONL log, so results accumulate across machines and
 backends (including paid QPU runs) into one comparable table.
@@ -14,7 +15,41 @@ import time
 from collections import defaultdict
 
 from qubolts import NoFeasibleSolution, RunLog, backends, solve
+from qubolts.ads.allocation import Allocation
+from qubolts.ads.allocation import synthetic_problem as allocation_problem
 from qubolts.mktg.segment_selection import SegmentSelection, synthetic_problem
+
+#: skip the exact backend above this many QUBO variables (2^n states)
+EXACT_BENCH_LIMIT = 18
+
+
+def _run_backends(
+    resolver, problem, backend_names: list[str], log: RunLog | None, tags: dict
+) -> list[dict]:
+    """One row per backend. A backend with no feasible answer is a failure row,
+    never credited with the baseline's objective."""
+    rows = []
+    n_vars = None
+    for b in backend_names:
+        if b == "exact":
+            if n_vars is None:
+                n_vars = resolver.build_bqm(problem).num_variables
+            if n_vars > EXACT_BENCH_LIMIT:
+                continue
+        t = time.perf_counter()
+        row = {"n": tags["n"], "seed": tags["seed"], "method": b}
+        try:
+            sol = solve(resolver, problem, backend=b, fallback=False, log=log, tags=tags)
+        except NoFeasibleSolution:
+            row.update(objective=None, runtime_s=time.perf_counter() - t, feasible=False)
+        else:
+            row.update(objective=sol.objective, runtime_s=sol.runtime_s, feasible=sol.feasible)
+        rows.append(row)
+    return rows
+
+
+def _ref_row(n: int, seed: int, method: str, objective: float, runtime_s: float) -> dict:
+    return {"n": n, "seed": seed, "method": method, "objective": objective, "runtime_s": runtime_s}
 
 
 def bench_segment_selection(
@@ -41,52 +76,75 @@ def bench_segment_selection(
             t = time.perf_counter()
             gls = resolver.local_search(p, set(greedy))
             t_gls = time.perf_counter() - t
-            refs = {
-                "naive": (resolver.objective(p, resolver.naive_baseline(p)), 0.0),
-                "greedy": (resolver.objective(p, greedy), 0.0),
-                "greedy+ls": (resolver.objective(p, gls), t_gls),
-            }
-            for name, (obj, rt) in refs.items():
-                rows.append(
-                    {"n": n, "seed": seed, "method": name, "objective": obj, "runtime_s": rt}
-                )
-            for b in backend_names:
-                if b == "exact" and n > 18:
-                    continue
+            rows += [
+                _ref_row(n, seed, "naive", resolver.objective(p, resolver.naive_baseline(p)), 0.0),
+                _ref_row(n, seed, "greedy", resolver.objective(p, greedy), 0.0),
+                _ref_row(n, seed, "greedy+ls", resolver.objective(p, gls), t_gls),
+            ]
+            tags = {"bench": "segment_selection", "n": n, "seed": seed}
+            rows += _run_backends(resolver, p, backend_names, log, tags)
+    return rows
+
+
+def bench_allocation(
+    sizes: list[int],
+    seeds: int,
+    backend_names: list[str],
+    log: RunLog | None = None,
+    *,
+    levels: int = 8,
+    cannibalization: float = 1.0,
+    s_curve: bool = True,
+    channel_caps: bool = False,
+) -> list[dict]:
+    """Run every backend on every synthetic allocation problem. One row per run.
+
+    Reference points per problem:
+      * ``greedy``    - cannibalization-aware greedy upgrades (the fallback baseline)
+      * ``greedy+ls`` - greedy followed by the backends' local search
+      * ``dp``        - exact multiple-choice knapsack ignoring cannibalization,
+        made feasible for channel caps: what a careful team ships without QUBO
+      * ``dp+ls``     - DP followed by local search
+      * ``classical_best`` - the better of greedy+ls and dp+ls: the honest bar
+    """
+    resolver = Allocation()
+    rows: list[dict] = []
+    for n in sizes:
+        for seed in range(seeds):
+            p = allocation_problem(
+                n=n,
+                seed=seed,
+                levels=levels,
+                cannibalization=cannibalization,
+                s_curve=s_curve,
+                channel_caps=channel_caps,
+            )
+            timed = {}
+            for name, fn in (
+                ("greedy", resolver.baseline),
+                ("greedy+ls", lambda q: resolver.local_search(q, resolver.baseline(q))),
+                ("dp", resolver.dp_reference),
+                ("dp+ls", lambda q: resolver.local_search(q, resolver.dp_reference(q))),
+            ):
                 t = time.perf_counter()
-                try:
-                    sol = solve(
-                        resolver,
-                        p,
-                        backend=b,
-                        fallback=False,
-                        log=log,
-                        tags={"bench": "segment_selection", "n": n, "seed": seed},
-                    )
-                except NoFeasibleSolution:
-                    # the backend produced nothing usable: record a failure, never
-                    # the baseline's objective under the backend's name
-                    rows.append(
-                        {
-                            "n": n,
-                            "seed": seed,
-                            "method": b,
-                            "objective": None,
-                            "runtime_s": time.perf_counter() - t,
-                            "feasible": False,
-                        }
-                    )
-                    continue
-                rows.append(
-                    {
-                        "n": n,
-                        "seed": seed,
-                        "method": b,
-                        "objective": sol.objective,
-                        "runtime_s": sol.runtime_s,
-                        "feasible": sol.feasible,
-                    }
-                )
+                d = fn(p)
+                timed[name] = (resolver.objective(p, d), time.perf_counter() - t)
+            best = max(("greedy+ls", "dp+ls"), key=lambda k: timed[k][0])
+            timed["classical_best"] = (
+                timed[best][0],
+                timed["greedy+ls"][1] + timed["dp+ls"][1],
+            )
+            rows += [_ref_row(n, seed, k, obj, rt) for k, (obj, rt) in timed.items()]
+            tags = {
+                "bench": "allocation",
+                "n": n,
+                "seed": seed,
+                "levels": levels,
+                "cannibalization": cannibalization,
+                "s_curve": s_curve,
+                "channel_caps": channel_caps,
+            }
+            rows += _run_backends(resolver, p, backend_names, log, tags)
     return rows
 
 
@@ -99,8 +157,8 @@ def _fmt_lift(values: list[float]) -> str:
     return f"{statistics.mean(values):+.1%}" if values else "n/a"
 
 
-def summarize(rows: list[dict]) -> str:
-    """Markdown table: mean lift of each method vs naive and vs greedy+ls, per size.
+def summarize(rows: list[dict], refs: tuple[str, str] = ("naive", "greedy+ls")) -> str:
+    """Markdown table: mean lift of each method vs two reference methods, per size.
 
     Runs with no feasible answer (``objective`` None) are excluded from the lift
     means and counted in the ``feasible`` column. Lift against a zero reference
@@ -112,12 +170,12 @@ def summarize(rows: list[dict]) -> str:
     methods = [m for m in dict.fromkeys(r["method"] for r in rows)]
     sizes = sorted({r["n"] for r in rows})
     lines = [
-        "| n | method | feasible | vs naive | vs greedy+ls | mean runtime (s) |",
+        f"| n | method | feasible | vs {refs[0]} | vs {refs[1]} | mean runtime (s) |",
         "|---|---|---|---|---|---|",
     ]
     for n in sizes:
         for m in methods:
-            lv_naive, lv_gls, rts = [], [], []
+            lv_a, lv_b, rts = [], [], []
             runs = ok = 0
             for (nn, _), d in by.items():
                 if nn != n or m not in d:
@@ -128,15 +186,15 @@ def summarize(rows: list[dict]) -> str:
                 if o is None:
                     continue
                 ok += 1
-                for out, ref in ((lv_naive, "naive"), (lv_gls, "greedy+ls")):
+                for out, ref in zip((lv_a, lv_b), refs, strict=True):
                     lift = _lift(o, d[ref]["objective"])
                     if lift is not None:
                         out.append(lift)
             if not runs:
                 continue
             lines.append(
-                f"| {n} | {m} | {ok}/{runs} | {_fmt_lift(lv_naive)} | "
-                f"{_fmt_lift(lv_gls)} | {statistics.mean(rts):.2f} |"
+                f"| {n} | {m} | {ok}/{runs} | {_fmt_lift(lv_a)} | "
+                f"{_fmt_lift(lv_b)} | {statistics.mean(rts):.2f} |"
             )
     return "\n".join(lines)
 
@@ -144,23 +202,52 @@ def summarize(rows: list[dict]) -> str:
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="qubolts-bench", description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="problem", required=True)
+    backend_help = f"registered: {', '.join(sorted(backends.registered()))}"
+
     ss = sub.add_parser("segment-selection", help="audience segment selection")
     ss.add_argument("--sizes", type=int, nargs="+", default=[16, 40, 80])
-    ss.add_argument("--seeds", type=int, default=3)
-    ss.add_argument(
-        "--backends",
-        nargs="+",
-        default=["exact", "sa", "tabu", "descent"],
-        help=f"registered: {', '.join(sorted(backends.registered()))}",
-    )
     ss.add_argument("--max-segments", type=int, default=None, help="cap on segments activated")
-    ss.add_argument("--log", default="benchmarks/results/runs.jsonl")
+
+    al = sub.add_parser("allocation", help="budget allocation across line items")
+    al.add_argument("--sizes", type=int, nargs="+", default=[10, 30, 60])
+    al.add_argument("--levels", type=int, default=8, help="spend levels per line item")
+    al.add_argument(
+        "--cannibalization",
+        type=float,
+        default=1.0,
+        help="overlap scale; 0 is a pure knapsack where the dp reference is optimal",
+    )
+    al.add_argument(
+        "--concave", action="store_true", help="diminishing-returns curves instead of S-curves"
+    )
+    al.add_argument("--channel-caps", action="store_true", help="add per-channel spend caps")
+
+    for p in (ss, al):
+        p.add_argument("--seeds", type=int, default=3)
+        p.add_argument(
+            "--backends", nargs="+", default=["exact", "sa", "tabu", "descent"], help=backend_help
+        )
+        p.add_argument("--log", default="benchmarks/results/runs.jsonl")
     args = ap.parse_args(argv)
 
-    rows = bench_segment_selection(
-        args.sizes, args.seeds, args.backends, RunLog(args.log), args.max_segments
-    )
-    print(summarize(rows))
+    log = RunLog(args.log)
+    if args.problem == "allocation":
+        rows = bench_allocation(
+            args.sizes,
+            args.seeds,
+            args.backends,
+            log,
+            levels=args.levels,
+            cannibalization=args.cannibalization,
+            s_curve=not args.concave,
+            channel_caps=args.channel_caps,
+        )
+        print(summarize(rows, refs=("dp", "classical_best")))
+    else:
+        rows = bench_segment_selection(
+            args.sizes, args.seeds, args.backends, log, args.max_segments
+        )
+        print(summarize(rows))
     print(f"\nRun log: {args.log}")
 
 
