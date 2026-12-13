@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+# the jobs only read the repo; keep the workflow token read-only
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
