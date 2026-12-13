@@ -16,9 +16,17 @@
   a vectorized single- and pair-move local search, a cannibalization-aware
   greedy baseline, an exact multiple-choice-knapsack DP reference
   (`dp_reference`), a synthetic generator and `qubolts-bench allocation`.
+* Coverage qubolt (`qubolts.ads.coverage`): choose publishers to maximize
+  expected people reached within an effective frequency band, with Poisson
+  exposures per audience cell, budget, per-channel caps and a publisher cap.
+  The QUBO is a second-order Taylor expansion of the exact objective around
+  the greedy + local search plan (closed-form Poisson-tail derivatives); samples are polished
+  with an add / drop / swap / add-pair local search on the exact objective.
+  Includes naive and greedy baselines, `reach_report`, a synthetic generator
+  and `qubolts-bench coverage`.
 * Shared input validation in `qubolts.core.validate`.
-* Planned qubolts with documented formulations: coverage, assignment,
-  identity, scheduling, uncertainty.
+* Planned qubolts with documented formulations: assignment, identity,
+  scheduling, uncertainty.
 * `qubolts-bench` benchmark harness.
 
 ### Fixes

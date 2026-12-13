@@ -2,6 +2,7 @@
 
     qubolts-bench segment-selection --sizes 20 40 80 --seeds 5 --backends sa tabu descent
     qubolts-bench allocation --sizes 10 30 60 --seeds 3 --cannibalization 1.0
+    qubolts-bench coverage --sizes 20 60 --seeds 3 --min-frequency 3
 
 Every run is appended to a JSONL log, so results accumulate across machines and
 backends (including paid QPU runs) into one comparable table.
@@ -17,6 +18,8 @@ from collections import defaultdict
 from qubolts import NoFeasibleSolution, RunLog, backends, solve
 from qubolts.ads.allocation import Allocation
 from qubolts.ads.allocation import synthetic_problem as allocation_problem
+from qubolts.ads.coverage import Coverage
+from qubolts.ads.coverage import synthetic_problem as coverage_problem
 from qubolts.mktg.segment_selection import SegmentSelection, synthetic_problem
 
 #: skip the exact backend above this many QUBO variables (2^n states)
@@ -148,6 +151,60 @@ def bench_allocation(
     return rows
 
 
+def bench_coverage(
+    sizes: list[int],
+    seeds: int,
+    backend_names: list[str],
+    log: RunLog | None = None,
+    *,
+    min_frequency: int = 1,
+    max_frequency: int | None = None,
+    budget_publishers: float = 6.0,
+    max_publishers: int | None = None,
+    channel_caps: bool = False,
+) -> list[dict]:
+    """Run every backend on every synthetic coverage problem. One row per run.
+
+    Reference points per problem:
+      * ``naive``     - rank publishers by standalone reach per dollar (planner practice)
+      * ``greedy``    - marginal effective reach per dollar (the fallback baseline)
+      * ``greedy+ls`` - greedy followed by the backends' local search: the honest bar
+    """
+    resolver = Coverage()
+    rows: list[dict] = []
+    for n in sizes:
+        for seed in range(seeds):
+            p = coverage_problem(
+                n=n,
+                seed=seed,
+                min_frequency=min_frequency,
+                max_frequency=max_frequency,
+                budget_publishers=budget_publishers,
+                max_publishers=max_publishers,
+                channel_caps=channel_caps,
+            )
+            greedy = resolver.baseline(p)
+            t = time.perf_counter()
+            gls = resolver.local_search(p, greedy)
+            t_gls = time.perf_counter() - t
+            rows += [
+                _ref_row(n, seed, "naive", resolver.objective(p, resolver.naive_baseline(p)), 0.0),
+                _ref_row(n, seed, "greedy", resolver.objective(p, greedy), 0.0),
+                _ref_row(n, seed, "greedy+ls", resolver.objective(p, gls), t_gls),
+            ]
+            tags = {
+                "bench": "coverage",
+                "n": n,
+                "seed": seed,
+                "min_frequency": min_frequency,
+                "max_frequency": max_frequency,
+                "budget_publishers": budget_publishers,
+                "channel_caps": channel_caps,
+            }
+            rows += _run_backends(resolver, p, backend_names, log, tags)
+    return rows
+
+
 def _lift(o: float, ref: float) -> float | None:
     """Relative lift of ``o`` over ``ref``; undefined when ``ref`` is zero."""
     return None if ref == 0 else (o - ref) / abs(ref)
@@ -222,7 +279,17 @@ def main(argv: list[str] | None = None) -> None:
     )
     al.add_argument("--channel-caps", action="store_true", help="add per-channel spend caps")
 
-    for p in (ss, al):
+    cv = sub.add_parser("coverage", help="publisher mix for reach at an effective frequency")
+    cv.add_argument("--sizes", type=int, nargs="+", default=[20, 60, 120])
+    cv.add_argument("--min-frequency", type=int, default=1, help="effective frequency floor")
+    cv.add_argument("--max-frequency", type=int, default=None, help="frequency ceiling")
+    cv.add_argument(
+        "--budget-publishers", type=float, default=6.0, help="budget in average publishers"
+    )
+    cv.add_argument("--max-publishers", type=int, default=None, help="cap on publishers bought")
+    cv.add_argument("--channel-caps", action="store_true", help="add per-channel spend caps")
+
+    for p in (ss, al, cv):
         p.add_argument("--seeds", type=int, default=3)
         p.add_argument(
             "--backends", nargs="+", default=["exact", "sa", "tabu", "descent"], help=backend_help
@@ -243,6 +310,19 @@ def main(argv: list[str] | None = None) -> None:
             channel_caps=args.channel_caps,
         )
         print(summarize(rows, refs=("dp", "classical_best")))
+    elif args.problem == "coverage":
+        rows = bench_coverage(
+            args.sizes,
+            args.seeds,
+            args.backends,
+            log,
+            min_frequency=args.min_frequency,
+            max_frequency=args.max_frequency,
+            budget_publishers=args.budget_publishers,
+            max_publishers=args.max_publishers,
+            channel_caps=args.channel_caps,
+        )
+        print(summarize(rows))
     else:
         rows = bench_segment_selection(
             args.sizes, args.seeds, args.backends, log, args.max_segments
