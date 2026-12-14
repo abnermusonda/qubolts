@@ -64,7 +64,7 @@ decision lands in a Delta table.
 | Segment selection | `qubolts.mktg.segment_selection` | Audience segments to activate, overlap-aware, under budget and count caps | **Working** |
 | Allocation | `qubolts.ads.allocation` | Budget split across line items and channels: spend ladders, S-curves, cannibalization, channel caps | **Working** |
 | Coverage | `qubolts.ads.coverage` | Publisher mix maximizing reach at an effective frequency (Poisson exposures), budget, channel caps | **Working** |
-| Assignment | `qubolts.ads.assignment` | Creative × audience × placement matching | Planned |
+| Assignment | `qubolts.ads.assignment` | Creatives to audiences: rotation bounds, usage caps, exclusions, fatigue across overlapping audiences | **Working** |
 | Identity | `qubolts.ads.identity` | Hard identity clusters as graph partitioning | Planned |
 | Scheduling | `qubolts.mktg.scheduling` | Syncs, refreshes and sends under rate limits and SLAs | Planned |
 | Uncertainty | `qubolts.mktg.uncertainty` | MMM / attribution uncertainty, feature selection | Future |

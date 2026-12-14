@@ -3,6 +3,7 @@
     qubolts-bench segment-selection --sizes 20 40 80 --seeds 5 --backends sa tabu descent
     qubolts-bench allocation --sizes 10 30 60 --seeds 3 --cannibalization 1.0
     qubolts-bench coverage --sizes 20 60 --seeds 3 --min-frequency 3
+    qubolts-bench assignment --sizes 20 40 --creatives 12 --seeds 3
 
 Every run is appended to a JSONL log, so results accumulate across machines and
 backends (including paid QPU runs) into one comparable table.
@@ -18,6 +19,8 @@ from collections import defaultdict
 from qubolts import NoFeasibleSolution, RunLog, backends, solve
 from qubolts.ads.allocation import Allocation
 from qubolts.ads.allocation import synthetic_problem as allocation_problem
+from qubolts.ads.assignment import Assignment
+from qubolts.ads.assignment import synthetic_problem as assignment_problem
 from qubolts.ads.coverage import Coverage
 from qubolts.ads.coverage import synthetic_problem as coverage_problem
 from qubolts.mktg.segment_selection import SegmentSelection, synthetic_problem
@@ -205,6 +208,72 @@ def bench_coverage(
     return rows
 
 
+def bench_assignment(
+    sizes: list[int],
+    seeds: int,
+    backend_names: list[str],
+    log: RunLog | None = None,
+    *,
+    creatives: int = 12,
+    min_creatives: int = 1,
+    max_creatives: int = 3,
+    usage_slack: float = 1.2,
+    fatigue: tuple[float, float] = (0.3, 0.9),
+) -> list[dict]:
+    """Run every backend on every synthetic assignment problem. ``sizes`` are
+    audience counts. One row per run.
+
+    Reference points per problem:
+      * ``greedy``    - fatigue-aware greedy; recorded as a failure (objective
+        None) when it paints itself into an infeasible corner
+      * ``flow``      - exact optimum ignoring fatigue (min-cost flow): the fallback
+      * ``flow+ls``   - flow followed by the backends' local search
+      * ``classical_best`` - the better of flow+ls and greedy+ls: the honest bar
+    """
+    resolver = Assignment()
+    rows: list[dict] = []
+    for n in sizes:
+        for seed in range(seeds):
+            p = assignment_problem(
+                creatives,
+                n,
+                seed,
+                min_creatives=min_creatives,
+                max_creatives=max_creatives,
+                usage_slack=usage_slack,
+                fatigue=fatigue,
+            )
+            timed: dict[str, tuple[float | None, float]] = {}
+            for name, fn in (
+                ("greedy", resolver.greedy),
+                ("greedy+ls", lambda q: resolver.local_search(q, resolver.greedy(q))),
+                ("flow", resolver.flow_reference),
+                ("flow+ls", lambda q: resolver.local_search(q, resolver.flow_reference(q))),
+            ):
+                t = time.perf_counter()
+                d = fn(p)
+                obj = resolver.objective(p, d) if resolver.is_feasible(p, d) else None
+                timed[name] = (obj, time.perf_counter() - t)
+            feasible = [timed[k][0] for k in ("flow+ls", "greedy+ls") if timed[k][0] is not None]
+            timed["classical_best"] = (
+                max(feasible),
+                timed["flow+ls"][1] + timed["greedy+ls"][1],
+            )
+            rows += [_ref_row(n, seed, k, obj, rt) for k, (obj, rt) in timed.items()]
+            tags = {
+                "bench": "assignment",
+                "n": n,
+                "seed": seed,
+                "creatives": creatives,
+                "min_creatives": min_creatives,
+                "max_creatives": max_creatives,
+                "usage_slack": usage_slack,
+                "fatigue": list(fatigue),
+            }
+            rows += _run_backends(resolver, p, backend_names, log, tags)
+    return rows
+
+
 def _lift(o: float, ref: float) -> float | None:
     """Relative lift of ``o`` over ``ref``; undefined when ``ref`` is zero."""
     return None if ref == 0 else (o - ref) / abs(ref)
@@ -289,7 +358,19 @@ def main(argv: list[str] | None = None) -> None:
     cv.add_argument("--max-publishers", type=int, default=None, help="cap on publishers bought")
     cv.add_argument("--channel-caps", action="store_true", help="add per-channel spend caps")
 
-    for p in (ss, al, cv):
+    asg = sub.add_parser("assignment", help="creatives to audiences, aware of fatigue")
+    asg.add_argument("--sizes", type=int, nargs="+", default=[20, 40], help="audience counts")
+    asg.add_argument("--creatives", type=int, default=12)
+    asg.add_argument("--min-creatives", type=int, default=1, help="rotation floor per audience")
+    asg.add_argument("--max-creatives", type=int, default=3, help="rotation ceiling per audience")
+    asg.add_argument(
+        "--usage-slack", type=float, default=1.2, help="creative caps vs slots; near 1 binds"
+    )
+    asg.add_argument(
+        "--no-fatigue", action="store_true", help="pure b-matching where flow is optimal"
+    )
+
+    for p in (ss, al, cv, asg):
         p.add_argument("--seeds", type=int, default=3)
         p.add_argument(
             "--backends", nargs="+", default=["exact", "sa", "tabu", "descent"], help=backend_help
@@ -310,6 +391,19 @@ def main(argv: list[str] | None = None) -> None:
             channel_caps=args.channel_caps,
         )
         print(summarize(rows, refs=("dp", "classical_best")))
+    elif args.problem == "assignment":
+        rows = bench_assignment(
+            args.sizes,
+            args.seeds,
+            args.backends,
+            log,
+            creatives=args.creatives,
+            min_creatives=args.min_creatives,
+            max_creatives=args.max_creatives,
+            usage_slack=args.usage_slack,
+            fatigue=(0.0, 0.0) if args.no_fatigue else (0.3, 0.9),
+        )
+        print(summarize(rows, refs=("flow", "classical_best")))
     elif args.problem == "coverage":
         rows = bench_coverage(
             args.sizes,

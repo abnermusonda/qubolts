@@ -24,9 +24,17 @@
   with an add / drop / swap / add-pair local search on the exact objective.
   Includes naive and greedy baselines, `reach_report`, a synthetic generator
   and `qubolts-bench coverage`.
+* Assignment qubolt (`qubolts.ads.assignment`): assign creatives to
+  audiences under rotation bounds, creative usage caps and brand-safety
+  exclusions, with creative fatigue between overlapping audiences
+  (`fatigue_c * share_ab * min(r_ca, r_cb)`). Excluded pairs have no variable.
+  Includes an exact min-cost-flow reference for the fatigue-free problem
+  (also the fallback baseline), a fatigue-aware greedy, an add / drop /
+  replace / relocate / exchange local search, a synthetic generator and
+  `qubolts-bench assignment`.
 * Shared input validation in `qubolts.core.validate`.
-* Planned qubolts with documented formulations: assignment, identity,
-  scheduling, uncertainty.
+* Planned qubolts with documented formulations: identity, scheduling,
+  uncertainty.
 * `qubolts-bench` benchmark harness.
 
 ### Fixes

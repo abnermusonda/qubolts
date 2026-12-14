@@ -1,24 +1,48 @@
-"""Assignment qubolt (planned): match creatives to audiences and placements.
+"""Assignment qubolt: match creatives to audiences (or placements).
 
 Decision
-    ``x_{c,a}`` = creative ``c`` runs against audience (or placement) ``a``.
+    ``x_{c,a}`` = creative ``c`` runs in audience ``a``'s rotation, one variable
+    per eligible pair (brand-safety exclusions have no variable).
 
 Objective (maximize)
-    ``sum predicted_response(c, a) x_{c,a}`` minus a diversity / fatigue penalty
-    when the same creative is assigned to many overlapping audiences:
-    ``sum_{a<b} overlap_{ab} * fatigue_c * x_{c,a} x_{c,b}``.
+    ``sum r_ca x_ca`` minus creative fatigue between overlapping audiences:
+    ``sum_c fatigue_c sum_{a<b} share_ab * min(r_ca, r_cb) * x_ca x_cb``. The
+    users two audiences share see the creative twice and respond less.
 
-Constraints
-    * each audience gets between ``min_k`` and ``max_k`` creatives
-    * each creative is used at most ``u_c`` times (rotation, legal approvals)
-    * brand-safety exclusions: fixed ``x_{c,a} = 0``
+Constraints (penalties)
+    * each audience rotates between ``min_creatives`` and ``max_creatives``
+    * each creative is used at most ``max_uses`` times (rotation, approvals)
+    * exclusions: the pair simply has no variable
+
+Honest benchmarking
+    Without fatigue this is a bipartite b-matching that min-cost flow solves
+    exactly (:meth:`Assignment.flow_reference`, also the fallback baseline).
+    A QUBO backend can only add value through the fatigue terms;
+    ``qubolts-bench assignment`` reports it against flow and flow + local search.
 
 Inputs from Spark
-    Predicted CTR/CVR per (creative, audience), audience overlap, fatigue curves.
+    Predicted value per (creative, audience) (impressions x CTR x value),
+    audience overlap shares, per-creative fatigue and caps, exclusion lists.
+
+Usage::
+
+    from qubolts import solve
+    from qubolts.ads.assignment import Assignment, AssignmentProblem
+
+    problem = AssignmentProblem.from_dict(json.load(open("inputs.json")))
+    solution = solve(Assignment(), problem)
+    print(Assignment().plan(problem, solution.decision), solution.objective)
 """
 
-from qubolts.core.planned import PlannedResolver
+from .model import AssignmentProblem, Audience, Creative, Decision
+from .resolver import Assignment
+from .synthetic import synthetic_problem
 
-
-class Assignment(PlannedResolver):
-    name = "ads.assignment"
+__all__ = [
+    "Assignment",
+    "AssignmentProblem",
+    "Audience",
+    "Creative",
+    "Decision",
+    "synthetic_problem",
+]
