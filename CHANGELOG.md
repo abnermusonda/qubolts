@@ -32,9 +32,18 @@
   (also the fallback baseline), a fatigue-aware greedy, an add / drop /
   replace / relocate / exchange local search, a synthetic generator and
   `qubolts-bench assignment`.
+* Identity qubolt (`qubolts.ads.identity`): resolve hard identity clusters
+  by correlation clustering on match log-odds (`log_odds` helper), with
+  cannot-link pairs, an optional cluster-size cap and a weight for pairs with
+  no candidate edge. Symmetry-broken encoding (`n(n+1)/2` variables).
+  Private by design: QUBO variables and decisions are integers, so remote
+  backends and run logs never see node ids. Includes connected-components and
+  GAEC references, a move / split / merge / swap local search, a synthetic
+  generator with ground truth, `pairwise_scores`, and `qubolts-bench
+  identity`, which also reports pairwise F1.
+* `qubolts-bench` scoring hook and `summarize_metric` for extra metrics.
 * Shared input validation in `qubolts.core.validate`.
-* Planned qubolts with documented formulations: identity, scheduling,
-  uncertainty.
+* Planned qubolts with documented formulations: scheduling, uncertainty.
 * `qubolts-bench` benchmark harness.
 
 ### Fixes

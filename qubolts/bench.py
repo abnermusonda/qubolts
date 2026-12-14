@@ -4,6 +4,7 @@
     qubolts-bench allocation --sizes 10 30 60 --seeds 3 --cannibalization 1.0
     qubolts-bench coverage --sizes 20 60 --seeds 3 --min-frequency 3
     qubolts-bench assignment --sizes 20 40 --creatives 12 --seeds 3
+    qubolts-bench identity --sizes 10 20 40 --seeds 5
 
 Every run is appended to a JSONL log, so results accumulate across machines and
 backends (including paid QPU runs) into one comparable table.
@@ -23,6 +24,8 @@ from qubolts.ads.assignment import Assignment
 from qubolts.ads.assignment import synthetic_problem as assignment_problem
 from qubolts.ads.coverage import Coverage
 from qubolts.ads.coverage import synthetic_problem as coverage_problem
+from qubolts.ads.identity import Identity, pairwise_scores
+from qubolts.ads.identity import synthetic_problem as identity_problem
 from qubolts.mktg.segment_selection import SegmentSelection, synthetic_problem
 
 #: skip the exact backend above this many QUBO variables (2^n states)
@@ -30,10 +33,16 @@ EXACT_BENCH_LIMIT = 18
 
 
 def _run_backends(
-    resolver, problem, backend_names: list[str], log: RunLog | None, tags: dict
+    resolver,
+    problem,
+    backend_names: list[str],
+    log: RunLog | None,
+    tags: dict,
+    score=None,
 ) -> list[dict]:
     """One row per backend. A backend with no feasible answer is a failure row,
-    never credited with the baseline's objective."""
+    never credited with the baseline's objective. ``score(decision) -> dict``
+    adds extra metrics (e.g. accuracy against ground truth) to each row."""
     rows = []
     n_vars = None
     for b in backend_names:
@@ -50,6 +59,8 @@ def _run_backends(
             row.update(objective=None, runtime_s=time.perf_counter() - t, feasible=False)
         else:
             row.update(objective=sol.objective, runtime_s=sol.runtime_s, feasible=sol.feasible)
+            if score is not None:
+                row.update(score(sol.decision))
         rows.append(row)
     return rows
 
@@ -274,6 +285,78 @@ def bench_assignment(
     return rows
 
 
+def bench_identity(
+    sizes: list[int],
+    seeds: int,
+    backend_names: list[str],
+    log: RunLog | None = None,
+    *,
+    max_cluster_size: int | None = None,
+    missing_weight: float = -0.1,
+) -> list[dict]:
+    """Run every backend on every synthetic identity cluster of ``n`` nodes.
+
+    Reference points per problem (each row also carries pairwise ``f1``,
+    ``precision`` and ``recall`` against the synthetic ground truth):
+      * ``truth``      - the true persons, scored by the objective (how well the
+        noisy edge weights identify them)
+      * ``components`` - connected components of positive edges (deterministic
+        matching / transitive closure)
+      * ``gaec``       - greedy additive edge contraction: the fallback
+      * ``gaec+ls``    - GAEC followed by the backends' local search: the honest bar
+    """
+    resolver = Identity()
+    rows: list[dict] = []
+    for n in sizes:
+        for seed in range(seeds):
+            p, truth = identity_problem(
+                n,
+                seed,
+                max_cluster_size=max_cluster_size,
+                missing_weight=missing_weight,
+                with_truth=True,
+            )
+
+            def score(d, truth=truth):
+                return pairwise_scores(d, truth)
+
+            for name, fn in (
+                ("truth", lambda q, truth=truth: truth),
+                ("components", resolver.components),
+                ("gaec", resolver.baseline),
+                ("gaec+ls", lambda q: resolver.local_search(q, resolver.baseline(q))),
+            ):
+                t = time.perf_counter()
+                d = fn(p)
+                row = _ref_row(n, seed, name, resolver.objective(p, d), time.perf_counter() - t)
+                if not resolver.is_feasible(p, d):
+                    row["objective"] = None
+                row.update(score(d))
+                rows.append(row)
+            tags = {
+                "bench": "identity",
+                "n": n,
+                "seed": seed,
+                "max_cluster_size": max_cluster_size,
+                "missing_weight": missing_weight,
+            }
+            rows += _run_backends(resolver, p, backend_names, log, tags, score=score)
+    return rows
+
+
+def summarize_metric(rows: list[dict], key: str) -> str:
+    """Markdown table of the mean of ``key`` per size and method."""
+    methods = list(dict.fromkeys(r["method"] for r in rows))
+    sizes = sorted({r["n"] for r in rows})
+    lines = [f"| n | method | mean {key} |", "|---|---|---|"]
+    for n in sizes:
+        for m in methods:
+            vals = [r[key] for r in rows if r["n"] == n and r["method"] == m and key in r]
+            if vals:
+                lines.append(f"| {n} | {m} | {statistics.mean(vals):.3f} |")
+    return "\n".join(lines)
+
+
 def _lift(o: float, ref: float) -> float | None:
     """Relative lift of ``o`` over ``ref``; undefined when ``ref`` is zero."""
     return None if ref == 0 else (o - ref) / abs(ref)
@@ -370,7 +453,14 @@ def main(argv: list[str] | None = None) -> None:
         "--no-fatigue", action="store_true", help="pure b-matching where flow is optimal"
     )
 
-    for p in (ss, al, cv, asg):
+    idn = sub.add_parser("identity", help="resolve hard identity clusters")
+    idn.add_argument("--sizes", type=int, nargs="+", default=[10, 20, 40], help="nodes")
+    idn.add_argument("--max-cluster-size", type=int, default=None)
+    idn.add_argument(
+        "--missing-weight", type=float, default=-0.1, help="weight of pairs with no edge"
+    )
+
+    for p in (ss, al, cv, asg, idn):
         p.add_argument("--seeds", type=int, default=3)
         p.add_argument(
             "--backends", nargs="+", default=["exact", "sa", "tabu", "descent"], help=backend_help
@@ -391,6 +481,18 @@ def main(argv: list[str] | None = None) -> None:
             channel_caps=args.channel_caps,
         )
         print(summarize(rows, refs=("dp", "classical_best")))
+    elif args.problem == "identity":
+        rows = bench_identity(
+            args.sizes,
+            args.seeds,
+            args.backends,
+            log,
+            max_cluster_size=args.max_cluster_size,
+            missing_weight=args.missing_weight,
+        )
+        print(summarize(rows, refs=("components", "gaec+ls")))
+        print()
+        print(summarize_metric(rows, "f1"))
     elif args.problem == "assignment":
         rows = bench_assignment(
             args.sizes,

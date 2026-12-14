@@ -65,7 +65,7 @@ decision lands in a Delta table.
 | Allocation | `qubolts.ads.allocation` | Budget split across line items and channels: spend ladders, S-curves, cannibalization, channel caps | **Working** |
 | Coverage | `qubolts.ads.coverage` | Publisher mix maximizing reach at an effective frequency (Poisson exposures), budget, channel caps | **Working** |
 | Assignment | `qubolts.ads.assignment` | Creatives to audiences: rotation bounds, usage caps, exclusions, fatigue across overlapping audiences | **Working** |
-| Identity | `qubolts.ads.identity` | Hard identity clusters as graph partitioning | Planned |
+| Identity | `qubolts.ads.identity` | Hard identity clusters by correlation clustering: cannot-link, size caps, private by design | **Working** |
 | Scheduling | `qubolts.mktg.scheduling` | Syncs, refreshes and sends under rate limits and SLAs | Planned |
 | Uncertainty | `qubolts.mktg.uncertainty` | MMM / attribution uncertainty, feature selection | Future |
 
