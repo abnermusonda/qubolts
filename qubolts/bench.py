@@ -5,6 +5,7 @@
     qubolts-bench coverage --sizes 20 60 --seeds 3 --min-frequency 3
     qubolts-bench assignment --sizes 20 40 --creatives 12 --seeds 3
     qubolts-bench identity --sizes 10 20 40 --seeds 5
+    qubolts-bench scheduling --sizes 20 40 --seeds 3 --utilization 0.7
 
 Every run is appended to a JSONL log, so results accumulate across machines and
 backends (including paid QPU runs) into one comparable table.
@@ -26,6 +27,8 @@ from qubolts.ads.coverage import Coverage
 from qubolts.ads.coverage import synthetic_problem as coverage_problem
 from qubolts.ads.identity import Identity, pairwise_scores
 from qubolts.ads.identity import synthetic_problem as identity_problem
+from qubolts.mktg.scheduling import Scheduling
+from qubolts.mktg.scheduling import synthetic_problem as scheduling_problem
 from qubolts.mktg.segment_selection import SegmentSelection, synthetic_problem
 
 #: skip the exact backend above this many QUBO variables (2^n states)
@@ -357,6 +360,58 @@ def summarize_metric(rows: list[dict], key: str) -> str:
     return "\n".join(lines)
 
 
+def bench_scheduling(
+    sizes: list[int],
+    seeds: int,
+    backend_names: list[str],
+    log: RunLog | None = None,
+    *,
+    horizon: int = 24,
+    utilization: float = 0.6,
+    optional_share: float = 0.3,
+) -> list[dict]:
+    """Run every backend on every synthetic scheduling problem of ``n`` jobs.
+
+    Reference points per problem:
+      * ``edd``    - earliest-due-date list scheduling with a min-conflicts
+        rescue (the fallback); a failure row (objective None) when infeasible
+      * ``edd+ls`` - EDD followed by the backends' local search
+    Constraint programming / MILP (e.g. OR-Tools CP-SAT) is the strongest
+    classical bar for scheduling and is not included: it is not a dependency.
+    """
+    resolver = Scheduling()
+    rows: list[dict] = []
+    for n in sizes:
+        for seed in range(seeds):
+            p = scheduling_problem(
+                n,
+                seed,
+                horizon=horizon,
+                utilization=utilization,
+                optional_share=optional_share,
+            )
+            t = time.perf_counter()
+            edd = resolver.baseline(p)
+            t_edd = time.perf_counter() - t
+            ok = resolver.is_feasible(p, edd)
+            t = time.perf_counter()
+            edd_ls = resolver.local_search(p, edd) if ok else edd
+            t_ls = time.perf_counter() - t + t_edd
+            for name, d, rt in (("edd", edd, t_edd), ("edd+ls", edd_ls, t_ls)):
+                obj = resolver.objective(p, d) if ok else None
+                rows.append(_ref_row(n, seed, name, obj, rt))
+            tags = {
+                "bench": "scheduling",
+                "n": n,
+                "seed": seed,
+                "horizon": horizon,
+                "utilization": utilization,
+                "optional_share": optional_share,
+            }
+            rows += _run_backends(resolver, p, backend_names, log, tags)
+    return rows
+
+
 def _lift(o: float, ref: float) -> float | None:
     """Relative lift of ``o`` over ``ref``; undefined when ``ref`` is zero."""
     return None if ref == 0 else (o - ref) / abs(ref)
@@ -370,8 +425,9 @@ def summarize(rows: list[dict], refs: tuple[str, str] = ("naive", "greedy+ls")) 
     """Markdown table: mean lift of each method vs two reference methods, per size.
 
     Runs with no feasible answer (``objective`` None) are excluded from the lift
-    means and counted in the ``feasible`` column. Lift against a zero reference
-    objective is undefined and skipped; ``n/a`` means no run had a defined lift.
+    means and counted in the ``feasible`` column. Lift against a zero or
+    infeasible reference is undefined and skipped; ``n/a`` means no run had a
+    defined lift.
     """
     by = defaultdict(dict)
     for r in rows:
@@ -396,7 +452,8 @@ def summarize(rows: list[dict], refs: tuple[str, str] = ("naive", "greedy+ls")) 
                     continue
                 ok += 1
                 for out, ref in zip((lv_a, lv_b), refs, strict=True):
-                    lift = _lift(o, d[ref]["objective"])
+                    base = d.get(ref, {}).get("objective")
+                    lift = _lift(o, base) if base is not None else None
                     if lift is not None:
                         out.append(lift)
             if not runs:
@@ -460,7 +517,13 @@ def main(argv: list[str] | None = None) -> None:
         "--missing-weight", type=float, default=-0.1, help="weight of pairs with no edge"
     )
 
-    for p in (ss, al, cv, asg, idn):
+    sch = sub.add_parser("scheduling", help="jobs into slots under rate limits")
+    sch.add_argument("--sizes", type=int, nargs="+", default=[20, 40], help="job counts")
+    sch.add_argument("--horizon", type=int, default=24, help="slots")
+    sch.add_argument("--utilization", type=float, default=0.6, help="average capacity use")
+    sch.add_argument("--optional-share", type=float, default=0.3, help="share of skippable jobs")
+
+    for p in (ss, al, cv, asg, idn, sch):
         p.add_argument("--seeds", type=int, default=3)
         p.add_argument(
             "--backends", nargs="+", default=["exact", "sa", "tabu", "descent"], help=backend_help
@@ -481,6 +544,17 @@ def main(argv: list[str] | None = None) -> None:
             channel_caps=args.channel_caps,
         )
         print(summarize(rows, refs=("dp", "classical_best")))
+    elif args.problem == "scheduling":
+        rows = bench_scheduling(
+            args.sizes,
+            args.seeds,
+            args.backends,
+            log,
+            horizon=args.horizon,
+            utilization=args.utilization,
+            optional_share=args.optional_share,
+        )
+        print(summarize(rows, refs=("edd", "edd+ls")))
     elif args.problem == "identity":
         rows = bench_identity(
             args.sizes,

@@ -3,7 +3,7 @@ import pytest
 
 from qubolts import RoutingPolicy, backends, solve
 from qubolts.core import add_budget_constraint, choose_backend, objective_scale
-from qubolts.mktg import Scheduling
+from qubolts.mktg import Uncertainty
 from qubolts.mktg.segment_selection import SegmentSelection, synthetic_problem
 
 
@@ -103,7 +103,7 @@ def test_torch_sa_can_sample_on_mps_when_available():
 
 def test_planned_resolvers_fail_loudly():
     with pytest.raises(NotImplementedError, match="planned"):
-        Scheduling().build_bqm(None)
+        Uncertainty().build_bqm(None)
 
 
 def test_remote_backends_report_unavailable_without_credentials(monkeypatch):

@@ -41,9 +41,18 @@
   GAEC references, a move / split / merge / swap local search, a synthetic
   generator with ground truth, `pairwise_scores`, and `qubolts-bench
   identity`, which also reports pairwise F1.
+* Scheduling qubolt (`qubolts.mktg.scheduling`): place syncs, refreshes and
+  sends into time slots under per-platform rate limits (capacity per slot),
+  release times, weighted lateness against due dates, per-slot start costs,
+  optional (skippable) jobs, precedence with lags and per-segment spacing.
+  One-hot start encoding with a skip variable for optional jobs; capacity is a
+  slack inequality only where it can bind. Includes an earliest-due-date list
+  scheduler with a min-conflicts rescue (the fallback), a move / skip /
+  exchange / ejection local search, `timetable`, a synthetic generator and
+  `qubolts-bench scheduling`.
 * `qubolts-bench` scoring hook and `summarize_metric` for extra metrics.
 * Shared input validation in `qubolts.core.validate`.
-* Planned qubolts with documented formulations: scheduling, uncertainty.
+* Planned qubolt with a documented formulation: uncertainty.
 * `qubolts-bench` benchmark harness.
 
 ### Fixes

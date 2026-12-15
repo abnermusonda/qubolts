@@ -66,7 +66,7 @@ decision lands in a Delta table.
 | Coverage | `qubolts.ads.coverage` | Publisher mix maximizing reach at an effective frequency (Poisson exposures), budget, channel caps | **Working** |
 | Assignment | `qubolts.ads.assignment` | Creatives to audiences: rotation bounds, usage caps, exclusions, fatigue across overlapping audiences | **Working** |
 | Identity | `qubolts.ads.identity` | Hard identity clusters by correlation clustering: cannot-link, size caps, private by design | **Working** |
-| Scheduling | `qubolts.mktg.scheduling` | Syncs, refreshes and sends under rate limits and SLAs | Planned |
+| Scheduling | `qubolts.mktg.scheduling` | Syncs, refreshes and sends under rate limits and SLAs | **Working** |
 | Uncertainty | `qubolts.mktg.uncertainty` | MMM / attribution uncertainty, feature selection | Future |
 
 Every planned module documents its QUBO formulation in its docstring, ready to implement.
