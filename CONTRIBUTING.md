@@ -2,9 +2,12 @@
 
 Thanks for helping. The most valuable contributions right now:
 
-1. **Implement a planned qubolt.** Each module under `qubolts/ads/` and
-   `qubolts/mktg/` that subclasses `PlannedResolver` has its formulation in the
-   docstring. Open an issue saying which one you are taking.
+1. **Add a stronger classical reference.** Each qubolt's docstring names the
+   bar its benchmark does not yet include (CP-SAT for scheduling, best-subset
+   MIO or the lasso for uncertainty, ...). Beating a weak baseline proves
+   nothing; wiring in the strong one is the most useful contribution.
+   New problems start as a `PlannedResolver` subclass with the formulation in
+   the docstring; open an issue first.
 2. **Add a backend.** Amazon Braket (QAOA), Pasqal, Fujitsu Digital Annealer,
    GPU annealers, OR-Tools CP-SAT as a classical reference. See
    `docs/ARCHITECTURE.md#adding-a-backend`.

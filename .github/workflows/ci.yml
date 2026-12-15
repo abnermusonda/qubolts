@@ -57,3 +57,4 @@ jobs:
       - run: qubolts-bench assignment --sizes 3 15 --creatives 4 --max-creatives 1 --seeds 1 --backends exact sa descent --log bench.jsonl
       - run: qubolts-bench identity --sizes 5 15 --seeds 1 --backends exact sa descent --log bench.jsonl
       - run: qubolts-bench scheduling --sizes 3 12 --horizon 8 --seeds 1 --backends exact sa descent --log bench.jsonl
+      - run: qubolts-bench uncertainty --sizes 2 8 --seeds 1 --backends exact sa descent --log bench.jsonl

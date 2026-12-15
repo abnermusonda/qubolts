@@ -6,6 +6,7 @@
     qubolts-bench assignment --sizes 20 40 --creatives 12 --seeds 3
     qubolts-bench identity --sizes 10 20 40 --seeds 5
     qubolts-bench scheduling --sizes 20 40 --seeds 3 --utilization 0.7
+    qubolts-bench uncertainty --sizes 8 15 25 --seeds 5 --noise 1.0
 
 Every run is appended to a JSONL log, so results accumulate across machines and
 backends (including paid QPU runs) into one comparable table.
@@ -30,6 +31,8 @@ from qubolts.ads.identity import synthetic_problem as identity_problem
 from qubolts.mktg.scheduling import Scheduling
 from qubolts.mktg.scheduling import synthetic_problem as scheduling_problem
 from qubolts.mktg.segment_selection import SegmentSelection, synthetic_problem
+from qubolts.mktg.uncertainty import Uncertainty, selection_scores
+from qubolts.mktg.uncertainty import synthetic_problem as uncertainty_problem
 
 #: skip the exact backend above this many QUBO variables (2^n states)
 EXACT_BENCH_LIMIT = 18
@@ -347,6 +350,74 @@ def bench_identity(
     return rows
 
 
+def bench_uncertainty(
+    sizes: list[int],
+    seeds: int,
+    backend_names: list[str],
+    log: RunLog | None = None,
+    *,
+    weeks: int = 104,
+    noise: float = 1.0,
+    collinearity: float = 0.7,
+    max_features: int | None = None,
+    decays: tuple[float, ...] | None = None,
+    lags: tuple[int, ...] | None = None,
+) -> list[dict]:
+    """Run every backend on every synthetic MMM selection problem of ``n`` channels.
+
+    Reference points per problem (each row also carries ``precision``,
+    ``recall``, ``f1`` and ``channel_f1`` against the true model):
+      * ``truth``       - the model that generated the data; a failure row when
+        its fit breaks the sign rule (collinearity can flip a true coefficient)
+      * ``stepwise``    - forward stepwise selection: the fallback
+      * ``stepwise+ls`` - stepwise followed by the backends' local search
+    Best-subset selection by mixed-integer optimization and the lasso are the
+    stronger classical bars and are not included: they are not dependencies.
+    """
+    resolver = Uncertainty()
+    extra = {k: v for k, v in (("decays", decays), ("lags", lags)) if v is not None}
+    rows: list[dict] = []
+    for n in sizes:
+        for seed in range(seeds):
+            p, truth = uncertainty_problem(
+                n,
+                seed,
+                weeks=weeks,
+                noise=noise,
+                collinearity=collinearity,
+                max_features=max_features,
+                with_truth=True,
+                **extra,
+            )
+
+            def score(d, truth=truth):
+                return selection_scores(d, truth)
+
+            for name, fn in (
+                ("truth", lambda q, truth=truth: truth),
+                ("stepwise", resolver.baseline),
+                ("stepwise+ls", lambda q: resolver.local_search(q, resolver.baseline(q))),
+            ):
+                t = time.perf_counter()
+                d = fn(p)
+                row = _ref_row(n, seed, name, resolver.objective(p, d), time.perf_counter() - t)
+                if not resolver.is_feasible(p, d):
+                    row["objective"] = None
+                row.update(score(d))
+                rows.append(row)
+            tags = {
+                "bench": "uncertainty",
+                "n": n,
+                "seed": seed,
+                "weeks": weeks,
+                "noise": noise,
+                "collinearity": collinearity,
+                "max_features": max_features,
+            }
+            rows += _run_backends(resolver, p, backend_names, log, tags, score=score)
+    return rows
+
+
 def summarize_metric(rows: list[dict], key: str) -> str:
     """Markdown table of the mean of ``key`` per size and method."""
     methods = list(dict.fromkeys(r["method"] for r in rows))
@@ -523,7 +594,14 @@ def main(argv: list[str] | None = None) -> None:
     sch.add_argument("--utilization", type=float, default=0.6, help="average capacity use")
     sch.add_argument("--optional-share", type=float, default=0.3, help="share of skippable jobs")
 
-    for p in (ss, al, cv, asg, idn, sch):
+    unc = sub.add_parser("uncertainty", help="MMM model selection")
+    unc.add_argument("--sizes", type=int, nargs="+", default=[8, 15, 25], help="channels")
+    unc.add_argument("--weeks", type=int, default=104, help="observations")
+    unc.add_argument("--noise", type=float, default=1.0, help="error sd / media signal sd")
+    unc.add_argument("--collinearity", type=float, default=0.7, help="shared budget cycle weight")
+    unc.add_argument("--max-features", type=int, default=None, help="cap on model size")
+
+    for p in (ss, al, cv, asg, idn, sch, unc):
         p.add_argument("--seeds", type=int, default=3)
         p.add_argument(
             "--backends", nargs="+", default=["exact", "sa", "tabu", "descent"], help=backend_help
@@ -555,6 +633,20 @@ def main(argv: list[str] | None = None) -> None:
             optional_share=args.optional_share,
         )
         print(summarize(rows, refs=("edd", "edd+ls")))
+    elif args.problem == "uncertainty":
+        rows = bench_uncertainty(
+            args.sizes,
+            args.seeds,
+            args.backends,
+            log,
+            weeks=args.weeks,
+            noise=args.noise,
+            collinearity=args.collinearity,
+            max_features=args.max_features,
+        )
+        print(summarize(rows, refs=("stepwise", "stepwise+ls")))
+        print()
+        print(summarize_metric(rows, "channel_f1"))
     elif args.problem == "identity":
         rows = bench_identity(
             args.sizes,

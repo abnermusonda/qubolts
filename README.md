@@ -67,9 +67,9 @@ decision lands in a Delta table.
 | Assignment | `qubolts.ads.assignment` | Creatives to audiences: rotation bounds, usage caps, exclusions, fatigue across overlapping audiences | **Working** |
 | Identity | `qubolts.ads.identity` | Hard identity clusters by correlation clustering: cannot-link, size caps, private by design | **Working** |
 | Scheduling | `qubolts.mktg.scheduling` | Syncs, refreshes and sends under rate limits and SLAs | **Working** |
-| Uncertainty | `qubolts.mktg.uncertainty` | MMM / attribution uncertainty, feature selection | Future |
+| Uncertainty | `qubolts.mktg.uncertainty` | MMM model selection (channels x adstock / lag transforms, controls) with bootstrap coefficient and selection uncertainty | **Working** |
 
-Every planned module documents its QUBO formulation in its docstring, ready to implement.
+Every module documents its QUBO formulation, its classical references and the stronger bar its benchmark leaves out, in its docstring.
 
 ## Backends
 

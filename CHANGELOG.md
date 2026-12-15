@@ -52,7 +52,17 @@
   `qubolts-bench scheduling`.
 * `qubolts-bench` scoring hook and `summarize_metric` for extra metrics.
 * Shared input validation in `qubolts.core.validate`.
-* Planned qubolt with a documented formulation: uncertainty.
+* Uncertainty qubolt (`qubolts.mktg.uncertainty`): choose the regressors of
+  a marketing-mix model (at most one adstock / lag transform per channel,
+  optional controls, required trend and seasonality, optional size cap) by
+  BIC or AIC, with nonnegative media coefficients. The QUBO is the
+  second-order inclusion-exclusion expansion of the criterion around the
+  stepwise + local search model (exact within two toggles of it); samples
+  are repaired and polished with a rank-one-update add / drop / swap local
+  search. Uncertainty via moving-block bootstrap: `coefficient_intervals`
+  and `selection_frequency`. Includes `fit`, a synthetic generator with
+  collinear spend and a known true model, `selection_scores` and
+  `qubolts-bench uncertainty`.
 * `qubolts-bench` benchmark harness.
 
 ### Fixes
